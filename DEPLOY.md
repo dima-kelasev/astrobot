@@ -195,7 +195,10 @@ PM2 сам подхватит сертификат через `NODE_EXTRA_CA_CER
 MAX_BOT_TOKEN=токен бота MAX
 MAX_BOT_USERNAME=имя бота в MAX без @
 MAX_API=https://platform-api2.max.ru
+MAX_ADMIN_IDS=ваш ID в MAX (бот покажет его по команде /id)
 ```
+
+`ADMIN_IDS` содержит Telegram ID и в MAX не действует: у MAX свои ID, поэтому админы MAX перечисляются отдельно в `MAX_ADMIN_IDS`.
 
 После `pm2 restart astrobot` в журнале должна появиться строка «MAX-бот запущен». Ссылки для блогеров в MAX выглядят как `https://max.ru/<бот>?start=promo_КОД` — команда `/promos` в Telegram показывает сразу обе ссылки.
 

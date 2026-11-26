@@ -3,7 +3,6 @@ import {
   DELETE_DONE_TEXT,
   DELETE_TEXT,
   createPromoText,
-  isAdmin,
   promosText,
   salesText,
   startReply,
@@ -11,7 +10,9 @@ import {
   togglePromoText
 } from './botcore.js';
 import { deleteUserData, internalIdOf, resolveExternalUser } from './db.js';
-import { env, privacyUrl } from './env.js';
+import { env, maxAdminIds, privacyUrl } from './env.js';
+
+const isMaxAdmin = (maxUserId: number) => maxAdminIds.includes(maxUserId);
 
 const RETRY_MS = 15000;
 const POLL_TIMEOUT = 30;
@@ -139,7 +140,7 @@ const COMMAND_TEXTS: Record<string, () => string> = {
   '/promos': promosText
 };
 
-const handleCommand = async (client: MaxClient, maxUserId: number, userId: number, text: string) => {
+const handleCommand = async (client: MaxClient, maxUserId: number, text: string) => {
   const [raw, ...rest] = text.trim().split(/\s+/);
   const command = raw.toLowerCase().replace(/@[\w_]+$/, '');
   const args = rest.join(' ');
@@ -147,6 +148,7 @@ const handleCommand = async (client: MaxClient, maxUserId: number, userId: numbe
   if (command === '/help') {
     const lines = ['Нажмите кнопку ниже, чтобы открыть мини-апп. Уведомления отключаются в профиле.', 'Удалить свои данные: /delete'];
     if (privacyUrl) lines.push(`Политика обработки данных: ${privacyUrl}`);
+    if (isMaxAdmin(maxUserId)) lines.push('', 'Админ: /stats, /sales, /promos, /promo_new, /promo_on, /promo_off');
     await client.send(maxUserId, lines.join('\n'), openButtons());
     return;
   }
@@ -163,16 +165,16 @@ const handleCommand = async (client: MaxClient, maxUserId: number, userId: numbe
     ]);
     return;
   }
-  if (command === '/promo_new' && isAdmin(userId)) {
+  if (command === '/promo_new' && isMaxAdmin(maxUserId)) {
     await client.send(maxUserId, createPromoText(args));
     return;
   }
-  if ((command === '/promo_off' || command === '/promo_on') && isAdmin(userId)) {
+  if ((command === '/promo_off' || command === '/promo_on') && isMaxAdmin(maxUserId)) {
     await client.send(maxUserId, togglePromoText(args, command === '/promo_on'));
     return;
   }
   const fixed = COMMAND_TEXTS[command];
-  if (fixed && isAdmin(userId)) {
+  if (fixed && isMaxAdmin(maxUserId)) {
     await client.send(maxUserId, fixed());
     return;
   }
@@ -191,8 +193,8 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
     const maxUserId = update.message?.sender?.user_id;
     const text = update.message?.body?.text ?? '';
     if (!maxUserId || !text.startsWith('/')) return;
-    const user = resolveExternalUser('max', String(maxUserId), update.message?.sender?.first_name ?? '', update.message?.sender?.username ?? null);
-    await handleCommand(client, maxUserId, user.id, text);
+    resolveExternalUser('max', String(maxUserId), update.message?.sender?.first_name ?? '', update.message?.sender?.username ?? null);
+    await handleCommand(client, maxUserId, text);
     return;
   }
   if (update.update_type === 'message_callback') {

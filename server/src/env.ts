@@ -50,6 +50,7 @@ const schema = z.object({
   MAX_BOT_TOKEN: z.string().default(''),
   MAX_BOT_USERNAME: z.string().default(''),
   MAX_API: z.string().default('https://platform-api2.max.ru'),
+  MAX_ADMIN_IDS: z.string().default(''),
   DEV_USER_ID: z.coerce.number().int().positive().optional()
 });
 
@@ -73,9 +74,16 @@ const originOf = (url: string) => {
 export const siteOrigin = env.SITE_URL.replace(/\/+$/, '') || originOf(env.WEBAPP_URL);
 export const privacyUrl = siteOrigin ? `${siteOrigin}/privacy/` : '';
 
-export const adminIds = env.ADMIN_IDS.split(/[\s,]+/)
-  .map(Number)
-  .filter((id) => Number.isInteger(id) && id > 0);
+const parseIds = (raw: string) =>
+  raw
+    .split(/[\s,]+/)
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
+
+export const adminIds = parseIds(env.ADMIN_IDS);
+
+// ID пользователей в MAX (их показывает команда /id в MAX-боте), не Telegram ID.
+export const maxAdminIds = parseIds(env.MAX_ADMIN_IDS);
 
 export const yookassaReady = Boolean(env.YOOKASSA_SHOP_ID && env.YOOKASSA_SECRET_KEY);
 

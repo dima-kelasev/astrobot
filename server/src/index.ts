@@ -2,7 +2,7 @@ import { startBackup } from './backup.js';
 import { createBot, runBot, sendAdminPaid, sendBackup } from './bot.js';
 import { dateText } from './botcore.js';
 import { closeDb, getUser } from './db.js';
-import { adminIds, env, fastModel, llmReady, yookassaReady } from './env.js';
+import { adminIds, env, fastModel, llmReady, maxAdminIds, yookassaReady } from './env.js';
 import { createApp, onPaid, startPaymentSweeper } from './http.js';
 import { MaxClient, runMaxBot } from './max.js';
 import { startNotifier, startPersonal } from './notifier.js';
@@ -20,6 +20,7 @@ console.log(
 );
 console.log(paymentsOn ? 'Оплата: ЮKassa подключена.' : 'Оплата выключена: всё открыто, работают только дневные лимиты.');
 console.log(adminIds.length ? `Админы: ${adminIds.join(', ')}.` : 'ADMIN_IDS не задан: уведомления об оплатах и /stats выключены.');
+if (env.MAX_BOT_TOKEN) console.log(maxAdminIds.length ? `Админы MAX: ${maxAdminIds.join(', ')}.` : 'MAX_ADMIN_IDS не задан: админ-команды в MAX выключены.');
 if (env.DEV_USER_ID) console.warn(`Режим разработки: вход без Telegram под пользователем ${env.DEV_USER_ID}. На боевом сервере уберите DEV_USER_ID.`);
 
 const stopSweeper = startPaymentSweeper();
