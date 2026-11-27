@@ -11,7 +11,7 @@ type Props = {
   title: string;
   text: string;
   topics?: string[];
-  product?: Extract<ProductKey, 'natal' | 'compat'>;
+  product?: Extract<ProductKey, 'natal' | 'compat' | 'asc'>;
   partnerId?: string;
   partnerName?: string;
   compact?: boolean;

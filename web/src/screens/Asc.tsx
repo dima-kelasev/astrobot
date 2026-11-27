@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { NeedBirth } from '../components/NeedBirth';
+import { Paywall } from '../components/Paywall';
 import { Reading } from '../components/Reading';
 import { cx } from '../lib/cx';
 import { fetchAsc } from '../store/chartSlice';
@@ -16,7 +17,8 @@ export const Asc = () => {
   const birth = useAppSelector((state) => state.profile.me?.birth ?? null);
   const asc = useAppSelector((state) => state.chart.asc.data);
   const status = useAppSelector((state) => state.chart.asc.status);
-  const readingKey = asc?.available && birth ? `${birth.date}|${birth.time}|${birth.place?.name ?? ''}` : null;
+  const full = useAppSelector((state) => state.profile.me?.access.asc ?? true);
+  const readingKey = asc?.available && birth ? `${birth.date}|${birth.time}|${birth.place?.name ?? ''}|${full ? 'full' : 'free'}` : null;
 
   useEffect(() => {
     if (!birth || store.getState().chart.asc.status === 'ready') return;
@@ -59,7 +61,17 @@ export const Asc = () => {
             <span className={styles.sign}>{asc.sign}</span>
             <span className={ui.hint}>{asc.degree}° асцендента</span>
           </div>
-          <Reading kind="asc" />
+          <Reading
+            kind="asc"
+            locked={
+              <Paywall
+                title="Дальше в полном асценденте"
+                text="Какой образ вы транслируете в работе и в знакомствах и чем он отличается от того, какой вы внутри."
+                topics={['Работа и знакомства', 'Образ и внутренний мир']}
+                product="asc"
+              />
+            }
+          />
         </>
       )}
     </section>

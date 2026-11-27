@@ -23,7 +23,6 @@ import {
   getReading,
   getSpread,
   getUser,
-  grantFree,
   grantRefs,
   isDayOpened,
   listPartners,
@@ -183,6 +182,8 @@ const hasNatal = (user: User) => !paymentsOn() || isSubscribed(user) || grantRef
 
 const hasCompat = (user: User, partnerId: string) => !paymentsOn() || isSubscribed(user) || grantRefs(user.id, 'compat').includes(partnerId);
 
+const hasAsc = (user: User) => !paymentsOn() || isSubscribed(user) || grantRefs(user.id, 'asc').length > 0;
+
 const WHY = 'why';
 
 const whyKeyOf = (user: User) => {
@@ -230,6 +231,7 @@ const accessOf = (user: User) => ({
   subscribed: paymentsOn() ? isSubscribed(user) : false,
   until: subUntil(user),
   natal: hasNatal(user),
+  asc: hasAsc(user),
   why: hasWhy(user),
   compat: grantRefs(user.id, 'compat'),
   freeQuestions: paymentsOn() && !isSubscribed(user) ? freeQuestionsLeft(user) : null,
@@ -330,6 +332,8 @@ type Lock = { headings: string[]; maxChars: number };
 
 const NATAL_LOCK: Lock = { headings: ['Где будет трудно', 'Отношения', 'Работа и деньги', 'Ближайший год', 'Советы'], maxChars: 1800 };
 const COMPAT_LOCK: Lock = { headings: ['Где трения', 'Как договариваться', 'На что обратить внимание'], maxChars: 900 };
+// Бесплатно виден только первый абзац: каким человека видят при первой встрече.
+const ASC_LOCK: Lock = { headings: [], maxChars: 300 };
 
 const cutLocked = (text: string, lock: Lock, final: boolean) => {
   const lines = text.split('\n');
@@ -895,7 +899,8 @@ export const createApp = async () => {
       }),
       fallback: `Асцендент в ${SIGNS[info.sign].prepositional}. По традиции это знак первого впечатления: так вас видят люди при знакомстве, тема знака: ${SIGNS[info.sign].theme}.`,
       refresh: false,
-      maxTokens: 700
+      maxTokens: 700,
+      lock: hasAsc(user) ? null : ASC_LOCK
     });
   });
 
@@ -965,7 +970,6 @@ export const createApp = async () => {
       createdAt: new Date().toISOString()
     };
     createPartner(partner);
-    if (paymentsOn() && !isSubscribed(user) && grantRefs(user.id, 'compat').length === 0) grantFree(user.id, 'compat', partner.id);
     return { partner: partnerView(partner), limits: limitsOf(user) };
   });
 

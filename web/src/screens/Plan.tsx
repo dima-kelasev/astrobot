@@ -12,7 +12,8 @@ const INCLUDED = [
   'Прогноз на ближайший год, обновляется каждый месяц',
   '«Почему сейчас так?» по вашей карте',
   'Свои вопросы и расклады по темам без ограничений',
-  'Совместимость с любыми людьми'
+  'Совместимость с любыми людьми',
+  'Асцендент и метафорические карты'
 ];
 
 const SUBS: { key: Extract<ProductKey, 'month' | 'quarter' | 'year'>; months: number; note: string | null }[] = [
@@ -45,6 +46,7 @@ export const Plan = () => {
   const access = me.access;
   const priceOf = (key: ProductKey) => plans?.products.find((item) => item.key === key) ?? null;
   const natal = priceOf('natal');
+  const ascPrice = priceOf('asc');
 
   if (!access.payments) {
     return (
@@ -63,7 +65,7 @@ export const Plan = () => {
       <div className={ui.head}>
         <span className={ui.eyebrow}>Подписка</span>
         <h1 className={ui.title}>Всё о вас без ограничений</h1>
-        <p className={ui.lead}>Гороскоп, карта дня и асцендент остаются бесплатными. Подписка открывает всё остальное.</p>
+        <p className={ui.lead}>Гороскоп и карта дня остаются бесплатными. Подписка открывает всё остальное.</p>
       </div>
 
       {access.subscribed && access.until && (
@@ -112,6 +114,18 @@ export const Plan = () => {
           <span className={styles.name}>Только натальная карта</span>
           <Price price={natal.price} full={natal.full} />
           <span className={styles.desc}>Все планеты, дома и советы вашей карты. Покупается один раз и остаётся навсегда.</span>
+        </button>
+      )}
+
+      {ascPrice && !access.asc && (
+        <button
+          className={cx(ui.glass, styles.plan, styles.single)}
+          type="button"
+          onClick={() => dispatch(openPay({ product: 'asc', partnerId: null, partnerName: null }))}
+        >
+          <span className={styles.name}>Только асцендент</span>
+          <Price price={ascPrice.price} full={ascPrice.full} />
+          <span className={styles.desc}>Как вас видят люди, ваш образ в работе и знакомствах. Покупается один раз и остаётся навсегда.</span>
         </button>
       )}
 

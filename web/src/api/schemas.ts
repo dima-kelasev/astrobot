@@ -20,6 +20,7 @@ export const accessSchema = z.object({
   subscribed: z.boolean(),
   until: z.string().nullable(),
   natal: z.boolean(),
+  asc: z.boolean().default(true),
   why: z.boolean(),
   compat: z.array(z.string()),
   freeQuestions: z.number().nullable(),
@@ -225,7 +226,7 @@ export const streamEventSchema = z.object({
   locked: z.boolean().optional()
 });
 
-export const PRODUCT_KEYS = ['month', 'quarter', 'year', 'natal', 'compat'] as const;
+export const PRODUCT_KEYS = ['month', 'quarter', 'year', 'natal', 'compat', 'asc'] as const;
 
 export const plansSchema = z.object({
   payments: z.boolean(),

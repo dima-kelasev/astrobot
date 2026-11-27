@@ -7,7 +7,8 @@ export const PRODUCTS = {
   quarter: { title: 'Подписка на 90 дней', short: '3 месяца', price: 690, days: 90, kind: 'sub' },
   year: { title: 'Подписка на 365 дней', short: 'Год', price: 1990, days: 365, kind: 'sub' },
   natal: { title: 'Натальная карта целиком', short: 'Натальная карта', price: 199, days: null, kind: 'natal' },
-  compat: { title: 'Совместимость с партнёром', short: 'Совместимость', price: 149, days: null, kind: 'compat' }
+  compat: { title: 'Совместимость с партнёром', short: 'Совместимость', price: 149, days: null, kind: 'compat' },
+  asc: { title: 'Асцендент целиком', short: 'Асцендент', price: 199, days: null, kind: 'asc' }
 } as const;
 
 export type ProductKey = keyof typeof PRODUCTS;
@@ -22,7 +23,7 @@ export const normalizePromo = (raw: string) =>
     .toUpperCase()
     .replace(/^PROMO_/, '');
 
-export const PRODUCT_KEYS = ['month', 'quarter', 'year', 'natal', 'compat'] as const;
+export const PRODUCT_KEYS = ['month', 'quarter', 'year', 'natal', 'compat', 'asc'] as const;
 
 export const METHODS = ['sbp', 'card', 'other'] as const;
 

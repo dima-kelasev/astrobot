@@ -7,7 +7,8 @@ import { askBirth, go, type Screen } from '../store/navSlice';
 import ui from '../styles/ui.module.css';
 import styles from './Home.module.css';
 
-type Tile = { screen: Screen; title: string; desc: string; free?: boolean; needsBirth?: boolean; feature?: Feature };
+// paid: раздел открывается подпиской или разовой покупкой, бесплатных попыток нет.
+type Tile = { screen: Screen; title: string; desc: string; free?: boolean; paid?: boolean; needsBirth?: boolean; feature?: Feature };
 
 type Feature = 'spread' | 'partner' | 'why' | 'mak';
 
@@ -16,8 +17,8 @@ const TILES: Tile[] = [
   { screen: 'day', title: 'Карта дня', desc: 'Одна карта и вопрос на сегодня', free: true },
   { screen: 'topics', title: 'Расклады по темам', desc: 'Любовь, работа, выбор, сценарии', feature: 'spread' },
   { screen: 'why', title: 'Почему сейчас так?', desc: 'Что сейчас активно в вашей карте', needsBirth: true, feature: 'why' },
-  { screen: 'asc', title: 'Асцендент', desc: 'Как вас видят люди', free: true, needsBirth: true },
-  { screen: 'compat', title: 'Совместимость', desc: 'Сильные и слабые стороны пары', needsBirth: true, feature: 'partner' },
+  { screen: 'asc', title: 'Асцендент', desc: 'Как вас видят люди', paid: true, needsBirth: true },
+  { screen: 'compat', title: 'Совместимость', desc: 'Сильные и слабые стороны пары', paid: true, needsBirth: true },
   { screen: 'mak', title: 'Метафорические карты', desc: 'Картина, ваш взгляд на неё и итог Фреи', feature: 'mak' }
 ];
 
@@ -49,10 +50,11 @@ type Status = { status: FreeStatus; left: number };
 
 const LOCKED = { kind: 'locked', text: 'по подписке' } as const;
 
-const tagFor = (tile: Tile, payments: boolean, subscribed: boolean, statuses: Record<Feature, Status>) => {
+const tagFor = (tile: Tile, payments: boolean, subscribed: boolean, ascOpen: boolean, statuses: Record<Feature, Status>) => {
   if (subscribed) return null;
   if (tile.free) return { kind: 'free', text: 'бесплатно' } as const;
   if (!payments) return null;
+  if (tile.paid) return tile.screen === 'asc' && ascOpen ? null : LOCKED;
   const current = tile.feature ? statuses[tile.feature] : null;
   if (!current) return null;
   if (current.status === 'free') return { kind: 'free', text: `${current.left} бесплатно` } as const;
@@ -116,7 +118,7 @@ export const Home = () => {
           </span>
         </button>
         {tiles.map((tile, index) => {
-          const tag = tagFor(tile, payments, subscribed, { spread, partner, why, mak });
+          const tag = tagFor(tile, payments, subscribed, me.access.asc, { spread, partner, why, mak });
           return (
             <button
               key={tile.screen}

@@ -20,7 +20,8 @@ const SUFFIX: Record<ProductKey, string> = {
   quarter: 'за 90 дней',
   year: 'за год',
   natal: 'за натальную карту целиком',
-  compat: 'за совместимость'
+  compat: 'за совместимость',
+  asc: 'за асцендент целиком'
 };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
