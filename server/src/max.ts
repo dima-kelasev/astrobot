@@ -21,6 +21,7 @@ const POLL_TIMEOUT = 30;
 export type MaxButton =
   | { type: 'callback'; text: string; payload: string }
   | { type: 'link'; text: string; url: string }
+  | { type: 'clipboard'; text: string; payload: string }
   | { type: 'open_app'; text: string; web_app?: string; payload?: string };
 
 export type MaxUpdate = {
@@ -110,6 +111,13 @@ export class MaxClient {
 
   deleteMessage(messageId: string) {
     return this.call('DELETE', '/messages', { message_id: messageId });
+  }
+
+  /** Ответ на нажатие кнопки с заменой сообщения, на котором она была. Бросает ошибку, если MAX не принял. */
+  async editByCallback(callbackId: string, text: string, buttons: MaxButton[][] = []) {
+    const attachments = buttons.length ? [{ type: 'inline_keyboard', payload: { buttons } }] : [];
+    const response = await this.call<{ success?: boolean; message?: string }>('POST', '/answers', { callback_id: callbackId }, { message: { text, format: 'html', attachments } });
+    if (response && response.success === false) throw new Error(`max: ответ на кнопку не принят: ${response.message ?? ''}`);
   }
 
   answerCallback(callbackId: string, notification?: string) {

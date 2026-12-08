@@ -28,6 +28,7 @@ import {
 } from './referral.js';
 
 // Отдельный бот MAX для партнёров: регистрация по приглашению, ссылки, статистика и заявки на выплату.
+// Всё управление кнопками: нажатие меняет текущее сообщение, новые сообщения приходят только на ввод текста.
 
 const isAdmin = (maxUserId: number) => maxAdminIds.includes(maxUserId);
 
@@ -37,16 +38,22 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { timeZo
 
 const partnerBotName = () => env.PARTNER_BOT_USERNAME.replace(/^@/, '');
 
-type State = { kind: 'inn'; invite: string; name: string } | { kind: 'link' } | { kind: 'payout' };
+const minPayoutKop = () => env.PARTNER_MIN_PAYOUT * 100;
+
+type State = { kind: 'inn'; invite: string; name: string } | { kind: 'link' } | { kind: 'payout' } | { kind: 'invite' };
 
 const states = new Map<number, State>();
 
-const linkUrls = (code: string) => {
-  const urls: string[] = [];
-  if (maxBotName) urls.push(`MAX: https://max.ru/${maxBotName}?start=${LINK_PREFIX}${code}`);
-  if (tgBotName) urls.push(`Telegram: https://t.me/${tgBotName}?start=${LINK_PREFIX}${code}`);
-  return urls;
-};
+type View = { text: string; buttons: MaxButton[][] };
+
+const btn = (text: string, payload: string): MaxButton => ({ type: 'callback', text, payload });
+
+const HOME = btn('🏠 Кабинет', 'cabinet');
+const CANCEL = btn('✖️ Отмена', 'cancel');
+const ADMIN_HOME = btn('🏠 Меню', 'adm_menu');
+
+const maxLink = (code: string) => (maxBotName ? `https://max.ru/${maxBotName}?start=${LINK_PREFIX}${code}` : '');
+const tgLink = (code: string) => (tgBotName ? `https://t.me/${tgBotName}?start=${LINK_PREFIX}${code}` : '');
 
 const termsText = () =>
   [
@@ -55,68 +62,92 @@ const termsText = () =>
     `• Вы получаете ${env.PARTNER_SHARE}% от всех оплат приведённых вами пользователей без ограничения по сроку. Процент считается от суммы, которая приходит нам после комиссии ЮKassa.`,
     '• Пользователь закрепляется за вами, если он впервые открыл Фрею по вашей ссылке.',
     `• Деньги становятся доступны к выводу через ${env.PARTNER_HOLD_DAYS} дн. после оплаты.`,
-    `• Вывод от ${money(env.PARTNER_MIN_PAYOUT * 100)} по заявке, переводом по СБП.`,
+    `• Вывод от ${money(minPayoutKop())} по заявке, переводом по СБП.`,
     '• Партнёр должен быть самозанятым и после каждой выплаты присылать чек из «Мой налог».',
     '• Запрещены спам, обман пользователей и реклама от имени Фреи без согласования. За нарушения доступ отключается.'
   ].join('\n');
 
-const cabinetButtons = (linkCount: number): MaxButton[][] => [
-  [
-    { type: 'callback', text: `Мои ссылки · ${linkCount}`, payload: 'links' },
-    { type: 'callback', text: 'Новая ссылка', payload: 'link_new' }
-  ],
-  [
-    { type: 'callback', text: 'Вывести', payload: 'payout' },
-    { type: 'callback', text: 'Выплаты', payload: 'payouts' }
-  ],
-  [
-    { type: 'callback', text: 'Условия', payload: 'terms' },
-    { type: 'callback', text: 'Обновить', payload: 'cabinet' }
-  ]
-];
-
 const statsLines = (partnerId: number) => {
   const s = partnerStats(partnerId);
+  return [
+    `👥 Пришло: <b>${s.users}</b> · купили: <b>${s.buyers}</b>`,
+    `🧾 Оплат: <b>${s.payments}</b> на <b>${money(s.grossKop)}</b>`,
+    `После комиссии ЮKassa: ${money(s.incomeKop)}`,
+    `💰 Ваши ${env.PARTNER_SHARE}%: <b>${money(s.earnedKop)}</b>`,
+    '',
+    `Баланс: <b>${money(s.balanceKop)}</b>`,
+    `Доступно к выводу: <b>${money(s.availableKop)}</b>`,
+    `Выведено: ${money(s.paidKop)}${s.pendingKop ? ` · в заявке: ${money(s.pendingKop)}` : ''}`
+  ];
+};
+
+// ——— Экраны партнёра ———
+
+const cabinetView = (partner: RefPartner): View => ({
+  text: [
+    `<b>Кабинет партнёра</b> · ${escapeHtml(partner.name)}`,
+    '',
+    ...statsLines(partner.id),
+    '',
+    `<i>Оплата становится доступна к выводу через ${env.PARTNER_HOLD_DAYS} дн. Вывод от ${money(minPayoutKop())}.</i>`
+  ].join('\n'),
+  buttons: [
+    [btn(`🔗 Мои ссылки · ${listLinks(partner.id).length}`, 'links'), btn('➕ Новая ссылка', 'link_new')],
+    [btn('💸 Вывести', 'payout'), btn('🧾 Выплаты', 'payouts')],
+    [btn('❓ Как это работает', 'howto'), btn('📄 Условия', 'terms')],
+    [btn('🔄 Обновить', 'cabinet')]
+  ]
+});
+
+const howtoText = () =>
+  [
+    '<b>Как это работает</b>',
+    '',
+    '1. Нажмите «➕ Новая ссылка» и назовите её — например, по каналу или посту. Под разные площадки удобно делать разные ссылки, чтобы видеть, откуда пришли люди.',
+    '2. Скопируйте ссылку кнопкой «📋» и разместите у себя: в посте, описании канала, сторис. Есть вариант для MAX и для Telegram — оба ведут в Фрею и считаются вам.',
+    '3. Человек переходит по ссылке и запускает Фрею. Если он открыл её впервые, он навсегда закрепляется за вами.',
+    `4. С каждой его оплаты — подписки или разовой покупки — вам начисляется ${env.PARTNER_SHARE}% от суммы после комиссии ЮKassa.`,
+    '5. Переходы, новых пользователей, покупки и деньги видно в «🔗 Мои ссылки» и в кабинете — нажмите «🔄 Обновить».',
+    `6. Через ${env.PARTNER_HOLD_DAYS} дн. после оплаты деньги можно вывести: «💸 Вывести», от ${money(minPayoutKop())}, переводом по СБП. После выплаты пришлите сюда ссылку на чек из «Мой налог».`
+  ].join('\n');
+
+const linksView = (partnerId: number): View => {
+  const { links } = partnerStats(partnerId);
+  if (!links.length) {
+    return { text: 'Ссылок пока нет. Создайте первую — например, под свой канал или пост.', buttons: [[btn('➕ Новая ссылка', 'link_new')], [HOME]] };
+  }
+  const rows = links.map(
+    (item) => `<b>${escapeHtml(item.link.title)}</b>\n${item.clicks} перех. · ${item.users} нов. · ${item.buyers} купили · ваши ${money(item.shareKop)}`
+  );
   return {
-    stats: s,
-    lines: [
-      `Пришло пользователей: <b>${s.users}</b>`,
-      `Купили: <b>${s.buyers}</b> · оплат: <b>${s.payments}</b>`,
-      `Сумма оплат: <b>${money(s.grossKop)}</b>`,
-      `После комиссии ЮKassa: ${money(s.incomeKop)}`,
-      `Ваши ${env.PARTNER_SHARE}%: <b>${money(s.earnedKop)}</b>`,
-      '',
-      `Баланс: <b>${money(s.balanceKop)}</b>`,
-      `Доступно к выводу: <b>${money(s.availableKop)}</b>`,
-      `Выведено: ${money(s.paidKop)}${s.pendingKop ? ` · в заявке: ${money(s.pendingKop)}` : ''}`
+    text: ['<b>Ваши ссылки</b>\nНажмите на ссылку, чтобы скопировать её и посмотреть подробности.', ...rows].join('\n\n'),
+    buttons: [
+      ...links.map((item) => [btn(`🔗 ${item.link.title}`.slice(0, 64), `lnk:${item.link.code}`)]),
+      [btn('➕ Новая ссылка', 'link_new'), HOME]
     ]
   };
 };
 
-const sendCabinet = async (client: MaxClient, partner: RefPartner) => {
-  const { lines } = statsLines(partner.id);
-  const text = [
-    `<b>Кабинет партнёра</b> · ${escapeHtml(partner.name)}`,
-    '',
-    ...lines,
-    '',
-    `<i>Оплата становится доступна к выводу через ${env.PARTNER_HOLD_DAYS} дн. Вывод от ${money(env.PARTNER_MIN_PAYOUT * 100)}.</i>`
-  ].join('\n');
-  await client.send(partner.maxUserId, text, cabinetButtons(listLinks(partner.id).length));
-};
-
-const linksText = (partnerId: number) => {
-  const { links } = partnerStats(partnerId);
-  if (!links.length) return 'Ссылок пока нет. Создайте первую кнопкой «Новая ссылка».';
-  const blocks = links.map((item) =>
-    [
+const linkView = (partnerId: number, code: string): View | null => {
+  const item = partnerStats(partnerId).links.find((l) => l.link.code === code);
+  if (!item) return null;
+  const urls = [maxLink(code) && `MAX:\n${maxLink(code)}`, tgLink(code) && `Telegram:\n${tgLink(code)}`].filter(Boolean);
+  const copy: MaxButton[] = [];
+  if (maxLink(code)) copy.push({ type: 'clipboard', text: '📋 Копировать MAX', payload: maxLink(code) });
+  if (tgLink(code)) copy.push({ type: 'clipboard', text: '📋 Копировать TG', payload: tgLink(code) });
+  return {
+    text: [
       `<b>${escapeHtml(item.link.title)}</b>`,
-      ...linkUrls(item.link.code),
-      `Переходы: ${item.clicks} · новые: ${item.users} · купили: ${item.buyers}`,
-      `Оплаты: ${item.payments} на ${money(item.grossKop)} · ваши: ${money(item.shareKop)}`
-    ].join('\n')
-  );
-  return ['<b>Ваши ссылки</b>', ...blocks].join('\n\n');
+      '',
+      ...urls,
+      '',
+      `Переходы: <b>${item.clicks}</b>`,
+      `Новые пользователи: <b>${item.users}</b>`,
+      `Купили: <b>${item.buyers}</b> · оплат: <b>${item.payments}</b> на ${money(item.grossKop)}`,
+      `Ваши ${env.PARTNER_SHARE}%: <b>${money(item.shareKop)}</b>`
+    ].join('\n'),
+    buttons: [...(copy.length ? [copy] : []), [btn('« Ссылки', 'links'), HOME]]
+  };
 };
 
 const statusLabel: Record<Payout['status'], string> = { pending: 'ждёт перевода', paid: 'выплачено', rejected: 'отклонено' };
@@ -130,6 +161,32 @@ const payoutsText = (partnerId: number) => {
   return ['<b>Выплаты</b>', ...list.map(payoutLine)].join('\n');
 };
 
+const payoutsView = (partnerId: number): View => {
+  const needsReceipt = listPayouts(partnerId).some((p) => p.status === 'paid' && !p.receipt);
+  return {
+    text: payoutsText(partnerId) + (needsReceipt ? '\n\nЧтобы приложить чек, просто пришлите сюда ссылку на него из «Мой налог».' : ''),
+    buttons: [[btn('💸 Вывести', 'payout'), HOME]]
+  };
+};
+
+const lastDetails = (partnerId: number) => listPayouts(partnerId).find((p) => p.status !== 'rejected')?.details ?? null;
+
+const payoutView = (partner: RefPartner): View => {
+  if (pendingPayouts().some((p) => p.partnerId === partner.id)) {
+    return { text: 'У вас уже есть заявка в обработке. Мы сообщим здесь, когда переведём деньги.', buttons: [[btn('🧾 Выплаты', 'payouts'), HOME]] };
+  }
+  const amount = payoutAmountKop(partner.id);
+  if (amount < minPayoutKop()) {
+    return { text: `Доступно к выводу ${money(amount)}. Вывод от ${money(minPayoutKop())}.`, buttons: [[HOME]] };
+  }
+  states.set(partner.maxUserId, { kind: 'payout' });
+  const last = lastDetails(partner.id);
+  return {
+    text: `К выводу <b>${money(amount)}</b>.\n\nПришлите одной строкой телефон и банк для перевода по СБП, например:\n+7 900 000-00-00, Т-Банк`,
+    buttons: [...(last ? [[btn(`✅ Как в прошлый раз: ${last}`.slice(0, 64), 'po_same')]] : []), [CANCEL]]
+  };
+};
+
 const notifyAdmins = async (client: MaxClient, text: string, buttons: MaxButton[][] = []) => {
   for (const id of maxAdminIds) {
     try {
@@ -140,12 +197,7 @@ const notifyAdmins = async (client: MaxClient, text: string, buttons: MaxButton[
   }
 };
 
-const payoutButtons = (id: number): MaxButton[][] => [
-  [
-    { type: 'callback', text: 'Выплачено', payload: `po_paid:${id}` },
-    { type: 'callback', text: 'Отклонить', payload: `po_rej:${id}` }
-  ]
-];
+const payoutButtons = (id: number): MaxButton[][] => [[btn('✅ Выплачено', `po_paid:${id}`), btn('✖️ Отклонить', `po_rej:${id}`)]];
 
 const adminPayoutText = (p: Payout) => {
   const partner = partnerById(p.partnerId);
@@ -158,28 +210,47 @@ const adminPayoutText = (p: Payout) => {
   ].join('\n');
 };
 
-// ——— Админ ———
-
-const adminPartnerText = (partner: RefPartner) => {
-  const { lines } = statsLines(partner.id);
-  return [
-    `<b>${escapeHtml(partner.name)}</b> · ID ${partner.id}${partner.active ? '' : ' · <b>отключён</b>'}`,
-    `MAX ID: ${partner.maxUserId} · ИНН ${partner.inn} · с ${date(partner.createdAt)}`,
-    '',
-    ...lines,
-    '',
-    linksText(partner.id),
-    '',
-    payoutsText(partner.id)
-  ].join('\n');
+const submitPayout = async (client: MaxClient, partner: RefPartner, details: string): Promise<View> => {
+  const result = requestPayout(partner.id, details);
+  if (!result.ok) {
+    return {
+      text: result.reason === 'pending' ? 'У вас уже есть заявка в обработке.' : `Доступно меньше ${money(minPayoutKop())}.`,
+      buttons: [[HOME]]
+    };
+  }
+  await notifyAdmins(client, adminPayoutText(result.payout), payoutButtons(result.payout.id));
+  return {
+    text: `✅ Заявка №${result.payout.id} на ${money(result.payout.amountKop)} принята.\nРеквизиты: ${escapeHtml(details)}\n\nПереведём в течение нескольких рабочих дней и сообщим здесь.`,
+    buttons: [[btn('🧾 Выплаты', 'payouts'), HOME]]
+  };
 };
 
-const sendPartnersList = async (client: MaxClient, adminId: number) => {
+// ——— Экраны админа ———
+
+const adminMenuView = (): View => {
+  const pending = pendingPayouts().length;
+  return {
+    text: ['<b>Партнёрская программа · админ</b>', '', `Партнёров: ${listRefPartners().length}`, `Заявок на выплату: ${pending}`].join('\n'),
+    buttons: [
+      [btn('➕ Пригласить партнёра', 'adm_inv')],
+      [btn('👥 Партнёры', 'adm_list'), btn(`💸 Заявки · ${pending}`, 'adm_po')]
+    ]
+  };
+};
+
+const inviteView = (note: string): View => {
+  const code = createInvite(note);
+  const name = partnerBotName();
+  const url = name ? `https://max.ru/${name}?start=${INVITE_PREFIX}${code}` : `${INVITE_PREFIX}${code}`;
+  return {
+    text: [`Одноразовое приглашение${note ? ` для «${escapeHtml(note)}»` : ''}:`, '', url, '', 'Перешлите ссылку партнёру. После регистрации она перестанет работать.'].join('\n'),
+    buttons: [[{ type: 'clipboard', text: '📋 Копировать ссылку', payload: url }], [btn('➕ Ещё приглашение', 'adm_inv'), ADMIN_HOME]]
+  };
+};
+
+const partnersView = (): View => {
   const partners = listRefPartners();
-  if (!partners.length) {
-    await client.send(adminId, 'Партнёров пока нет. Пригласите: /invite заметка');
-    return;
-  }
+  if (!partners.length) return { text: 'Партнёров пока нет.', buttons: [[btn('➕ Пригласить партнёра', 'adm_inv')], [ADMIN_HOME]] };
   let users = 0;
   let gross = 0;
   let earned = 0;
@@ -192,205 +263,211 @@ const sendPartnersList = async (client: MaxClient, adminId: number) => {
     paid += s.paidKop;
     return `${p.active ? '' : '⛔ '}<b>${escapeHtml(p.name)}</b> · ${s.users} польз. · ${s.buyers} купили · ${money(s.grossKop)} · партнёру ${money(s.earnedKop)} · к выводу ${money(s.availableKop)}`;
   });
-  const text = [
-    '<b>Партнёры</b>',
-    ...rows,
-    '',
-    `Итого: ${users} польз. · оплат на ${money(gross)} · начислено ${money(earned)} · выплачено ${money(paid)}`
-  ].join('\n');
-  const buttons: MaxButton[][] = partners.map((p) => [{ type: 'callback', text: p.name.slice(0, 40), payload: `adm_p:${p.id}` }]);
-  await client.send(adminId, text, buttons);
+  return {
+    text: ['<b>Партнёры</b>', ...rows, '', `Итого: ${users} польз. · оплат на ${money(gross)} · начислено ${money(earned)} · выплачено ${money(paid)}`].join('\n'),
+    buttons: [...partners.slice(0, 28).map((p) => [btn(`${p.active ? '👤' : '⛔'} ${p.name}`.slice(0, 64), `adm_p:${p.id}`)]), [ADMIN_HOME]]
+  };
 };
 
-const handleAdminCommand = async (client: MaxClient, adminId: number, command: string, args: string) => {
-  if (command === '/invite') {
-    const code = createInvite(args);
-    const name = partnerBotName();
-    const url = name ? `https://max.ru/${name}?start=${INVITE_PREFIX}${code}` : `${INVITE_PREFIX}${code}`;
-    await client.send(adminId, [`Одноразовое приглашение${args ? ` (${escapeHtml(args)})` : ''}:`, url].join('\n'));
-    return true;
-  }
-  if (command === '/partners') {
-    await sendPartnersList(client, adminId);
-    return true;
-  }
-  if (command === '/payouts') {
-    const list = pendingPayouts();
-    if (!list.length) await client.send(adminId, 'Открытых заявок нет.');
-    for (const p of list) await client.send(adminId, adminPayoutText(p), payoutButtons(p.id));
-    return true;
-  }
-  if (command === '/admin' || command === '/help') {
-    await client.send(adminId, ['Админ:', '/invite [заметка] — одноразовое приглашение', '/partners — партнёры и статистика', '/payouts — заявки на выплату'].join('\n'));
-    return true;
-  }
-  return false;
+const adminPartnerView = (partner: RefPartner): View => {
+  const { links } = partnerStats(partner.id);
+  const linkRows = links.map(
+    (item) =>
+      `• ${escapeHtml(item.link.title)}: ${item.clicks} перех. · ${item.users} нов. · ${item.buyers} купили · ${money(item.grossKop)} · партнёру ${money(item.shareKop)}`
+  );
+  return {
+    text: [
+      `<b>${escapeHtml(partner.name)}</b> · ID ${partner.id}${partner.active ? '' : ' · <b>отключён</b>'}`,
+      `MAX ID: ${partner.maxUserId} · ИНН ${partner.inn} · с ${date(partner.createdAt)}`,
+      '',
+      ...statsLines(partner.id),
+      '',
+      `<b>Ссылки</b> (${links.length})`,
+      ...(linkRows.length ? linkRows : ['нет']),
+      '',
+      payoutsText(partner.id)
+    ].join('\n'),
+    buttons: [
+      [btn(partner.active ? '⛔ Отключить' : '✅ Включить', `${partner.active ? 'adm_off' : 'adm_on'}:${partner.id}`)],
+      [btn('« Партнёры', 'adm_list'), ADMIN_HOME]
+    ]
+  };
 };
 
-const handleAdminCallback = async (client: MaxClient, adminId: number, payload: string) => {
+const adminPayoutsView = (): View | null => {
+  const list = pendingPayouts();
+  if (!list.length) return { text: 'Открытых заявок нет.', buttons: [[ADMIN_HOME]] };
+  return null;
+};
+
+/** Обрабатывает кнопку админа. Возвращает экран, true (сообщения уже отправлены) или null, если кнопка не админская. */
+const adminCallback = async (client: MaxClient, adminId: number, payload: string): Promise<View | true | null> => {
+  if (payload === 'adm_menu') return adminMenuView();
+  if (payload === 'adm_list') return partnersView();
+  if (payload === 'adm_inv') {
+    states.set(adminId, { kind: 'invite' });
+    return { text: 'Кого приглашаем? Напишите имя или канал партнёра — это заметка для вас.', buttons: [[btn('Без заметки', 'adm_inv_go')], [btn('✖️ Отмена', 'adm_menu')]] };
+  }
+  if (payload === 'adm_inv_go') {
+    states.delete(adminId);
+    return inviteView('');
+  }
+  if (payload === 'adm_po') {
+    const empty = adminPayoutsView();
+    if (empty) return empty;
+    for (const p of pendingPayouts()) await client.send(adminId, adminPayoutText(p), payoutButtons(p.id));
+    return true;
+  }
   const [action, raw] = payload.split(':');
   const id = Number(raw);
-  if (!Number.isInteger(id)) return false;
+  if (!Number.isInteger(id)) return null;
   if (action === 'adm_p') {
     const partner = partnerById(id);
-    if (!partner) return true;
-    await client.send(adminId, adminPartnerText(partner), [
-      [{ type: 'callback', text: partner.active ? 'Отключить' : 'Включить', payload: `${partner.active ? 'adm_off' : 'adm_on'}:${partner.id}` }]
-    ]);
-    return true;
+    return partner ? adminPartnerView(partner) : partnersView();
   }
   if (action === 'adm_off' || action === 'adm_on') {
     const partner = partnerById(id);
-    if (!partner) return true;
+    if (!partner) return partnersView();
     setPartnerActive(id, action === 'adm_on');
-    await client.send(adminId, `${escapeHtml(partner.name)}: ${action === 'adm_on' ? 'доступ включён' : 'доступ отключён, новые переходы не засчитываются'}.`);
-    return true;
+    return adminPartnerView({ ...partner, active: action === 'adm_on' });
   }
   if (action === 'po_paid' || action === 'po_rej') {
     const done = settlePayout(id, action === 'po_paid' ? 'paid' : 'rejected');
     if (!done) {
       const p = getPayout(id);
-      await client.send(adminId, p ? `Заявка №${id} уже обработана: ${statusLabel[p.status]}.` : `Заявки №${id} нет.`);
-      return true;
+      return { text: p ? `${adminPayoutText(p)}\n\nУже обработана: <b>${statusLabel[p.status]}</b>.` : `Заявки №${id} нет.`, buttons: [[ADMIN_HOME]] };
     }
     const partner = partnerById(done.partnerId);
-    await client.send(adminId, `Заявка №${id}: ${statusLabel[done.status]}.`);
     if (partner) {
-      const text =
+      const view: View =
         done.status === 'paid'
-          ? `Выплата №${id} на ${money(done.amountKop)} отправлена. Пожалуйста, сформируйте чек в «Мой налог» и пришлите сюда ссылку на него (lknpd.nalog.ru/...).`
-          : `Заявка №${id} отклонена, сумма вернулась на баланс. Проверьте реквизиты и подайте заявку снова, либо напишите администратору.`;
-      await client.send(partner.maxUserId, text).catch(() => {});
+          ? {
+              text: `💸 Выплата №${id} на ${money(done.amountKop)} отправлена.\n\nПожалуйста, сформируйте чек в «Мой налог» и пришлите сюда ссылку на него (lknpd.nalog.ru/...).`,
+              buttons: [[HOME]]
+            }
+          : { text: `Заявка №${id} отклонена, сумма вернулась на баланс. Проверьте реквизиты и подайте заявку снова, либо напишите администратору.`, buttons: [[btn('💸 Вывести', 'payout'), HOME]] };
+      await client.send(partner.maxUserId, view.text, view.buttons).catch(() => {});
     }
-    return true;
+    return { text: `${adminPayoutText(done)}\n\nОтмечено: <b>${statusLabel[done.status]}</b>.`, buttons: [[btn(`💸 Заявки · ${pendingPayouts().length}`, 'adm_po'), ADMIN_HOME]] };
   }
-  return false;
+  return null;
+};
+
+const adminCommand = (adminId: number, command: string, args: string): View | null => {
+  if (command === '/invite') {
+    states.delete(adminId);
+    return inviteView(args);
+  }
+  if (command === '/partners') return partnersView();
+  if (command === '/payouts') return adminMenuView();
+  if (command === '/admin' || command === '/menu' || command === '/help') return adminMenuView();
+  return null;
 };
 
 // ——— Партнёр ———
 
-const startInvite = async (client: MaxClient, maxUserId: number, name: string, code: string) => {
+const NOT_INVITED = 'Партнёрская программа Фреи работает по приглашению. Если вы его получили, откройте бота по ссылке из приглашения.';
+const SUSPENDED = 'Доступ к партнёрской программе приостановлен. Свяжитесь с администратором.';
+
+const startInvite = (maxUserId: number, name: string, code: string): View => {
   const state = inviteState(code);
   if (state !== 'ok') {
-    await client.send(maxUserId, state === 'used' ? 'Это приглашение уже использовано. Попросите у администратора новое.' : 'Приглашение не найдено. Проверьте ссылку.');
-    return;
+    return { text: state === 'used' ? 'Это приглашение уже использовано. Попросите у администратора новое.' : 'Приглашение не найдено. Проверьте ссылку.', buttons: [] };
   }
   states.set(maxUserId, { kind: 'inn', invite: code, name });
-  await client.send(
-    maxUserId,
-    [termsText(), '', 'Чтобы принять условия и зарегистрироваться, пришлите <b>ИНН самозанятого</b> (12 цифр).'].join('\n')
-  );
+  return { text: [termsText(), '', 'Чтобы принять условия и зарегистрироваться, пришлите <b>ИНН самозанятого</b> (12 цифр).'].join('\n'), buttons: [] };
 };
 
-const handleText = async (client: MaxClient, maxUserId: number, text: string, partner: RefPartner | null) => {
+/** Ответ на текстовое сообщение (не команду). */
+const textReply = async (client: MaxClient, maxUserId: number, text: string): Promise<View | null> => {
   const state = states.get(maxUserId);
+  if (state?.kind === 'invite' && isAdmin(maxUserId)) {
+    states.delete(maxUserId);
+    return inviteView(text.trim().slice(0, 80));
+  }
   if (state?.kind === 'inn') {
     const inn = text.replace(/\D/g, '');
-    if (!validInn(inn)) {
-      await client.send(maxUserId, 'Это не похоже на ИНН физлица: нужно 12 цифр. Проверьте и пришлите ещё раз.');
-      return;
-    }
+    if (!validInn(inn)) return { text: 'Это не похоже на ИНН физлица: нужно 12 цифр. Проверьте и пришлите ещё раз.', buttons: [] };
     const result = registerPartner({ invite: state.invite, maxUserId, name: state.name, inn });
     states.delete(maxUserId);
+    const existing = partnerByMax(maxUserId);
     if (!result.ok) {
-      await client.send(maxUserId, result.reason === 'exists' ? 'Вы уже партнёр.' : 'Приглашение уже использовано. Попросите у администратора новое.');
-      const existing = partnerByMax(maxUserId);
-      if (existing) await sendCabinet(client, existing);
-      return;
+      if (existing) return cabinetView(existing);
+      return { text: 'Приглашение уже использовано. Попросите у администратора новое.', buttons: [] };
     }
-    await notifyAdmins(client, `Новый партнёр: <b>${escapeHtml(result.partner.name)}</b> (ID ${result.partner.id}), ИНН ${inn}.`);
-    await client.send(maxUserId, 'Готово, вы партнёр Фреи! Создайте ссылку и делитесь ей.');
-    await sendCabinet(client, result.partner);
-    return;
+    await notifyAdmins(client, `Новый партнёр: <b>${escapeHtml(result.partner.name)}</b> (ID ${result.partner.id}), ИНН ${inn}.`, [[btn('Открыть', `adm_p:${result.partner.id}`)]]);
+    const cabinet = cabinetView(result.partner);
+    return { text: `🎉 Готово, вы партнёр Фреи! Создайте ссылку кнопкой «➕ Новая ссылка» и делитесь ей. Подробности — «❓ Как это работает».\n\n${cabinet.text}`, buttons: cabinet.buttons };
   }
-  if (!partner) {
-    await client.send(maxUserId, 'Партнёрская программа Фреи работает по приглашению. Если вы его получили, откройте бота по ссылке из приглашения.');
-    return;
-  }
-  if (!partner.active) {
-    await client.send(maxUserId, 'Доступ к партнёрской программе приостановлен. Свяжитесь с администратором.');
-    return;
-  }
+  const partner = partnerByMax(maxUserId);
+  if (!partner) return isAdmin(maxUserId) ? adminMenuView() : { text: NOT_INVITED, buttons: [] };
+  if (!partner.active) return { text: SUSPENDED, buttons: [] };
   if (state?.kind === 'link') {
     const title = text.trim().slice(0, 40);
     states.delete(maxUserId);
-    if (!title) return;
     const link = createLink(partner.id, title);
-    if (!link) {
-      await client.send(maxUserId, `Можно создать не больше ${MAX_LINKS} ссылок.`);
-      return;
-    }
-    await client.send(maxUserId, [`Ссылка «${escapeHtml(link.title)}» готова:`, ...linkUrls(link.code)].join('\n'), cabinetButtons(listLinks(partner.id).length));
-    return;
+    if (!link) return { text: `Можно создать не больше ${MAX_LINKS} ссылок.`, buttons: [[HOME]] };
+    const view = linkView(partner.id, link.code);
+    return view ? { text: `✅ Ссылка готова\n\n${view.text}`, buttons: view.buttons } : cabinetView(partner);
   }
   if (state?.kind === 'payout') {
     const details = text.trim();
+    if (details.length < 5) return { text: 'Укажите телефон и банк для СБП, например: +7 900 000-00-00, Т-Банк.', buttons: [[CANCEL]] };
     states.delete(maxUserId);
-    if (details.length < 5) {
-      await client.send(maxUserId, 'Укажите телефон и банк для СБП, например: +7 900 000-00-00, Т-Банк.');
-      return;
-    }
-    const result = requestPayout(partner.id, details);
-    if (!result.ok) {
-      await client.send(maxUserId, result.reason === 'pending' ? 'У вас уже есть заявка в обработке.' : `Доступно меньше ${money(env.PARTNER_MIN_PAYOUT * 100)}.`);
-      return;
-    }
-    await client.send(maxUserId, `Заявка №${result.payout.id} на ${money(result.payout.amountKop)} принята. Переведём в течение нескольких рабочих дней и сообщим здесь.`);
-    await notifyAdmins(client, adminPayoutText(result.payout), payoutButtons(result.payout.id));
-    return;
+    return submitPayout(client, partner, details);
   }
   if (/lknpd\.nalog\.ru\//i.test(text)) {
     const url = text.match(/https?:\/\/\S+/)?.[0] ?? text.trim();
     const payout = attachReceipt(partner.id, url);
-    if (!payout) {
-      await client.send(maxUserId, 'Нет выплаты, к которой нужен чек.');
-      return;
-    }
-    await client.send(maxUserId, `Спасибо, чек к выплате №${payout.id} получен.`);
-    await notifyAdmins(client, `Чек по выплате №${payout.id} (${escapeHtml(partner.name)}): ${escapeHtml(url)}`);
-    return;
+    if (!payout) return { text: 'Нет выплаты, к которой нужен чек.', buttons: [[HOME]] };
+    await notifyAdmins(client, `🧾 Чек по выплате №${payout.id} (${escapeHtml(partner.name)}): ${escapeHtml(url)}`);
+    return { text: `Спасибо, чек к выплате №${payout.id} получен.`, buttons: [[HOME]] };
   }
-  await sendCabinet(client, partner);
+  return cabinetView(partner);
 };
 
-const handlePartnerCallback = async (client: MaxClient, partner: RefPartner, payload: string) => {
+const partnerCallback = async (client: MaxClient, partner: RefPartner, payload: string): Promise<View | null> => {
   const id = partner.maxUserId;
-  if (payload === 'cabinet') return sendCabinet(client, partner);
-  if (payload === 'terms') return void (await client.send(id, termsText()));
-  if (payload === 'links') return void (await client.send(id, linksText(partner.id), cabinetButtons(listLinks(partner.id).length)));
-  if (payload === 'payouts') return void (await client.send(id, payoutsText(partner.id)));
+  if (payload === 'cancel') {
+    states.delete(id);
+    return cabinetView(partner);
+  }
+  if (payload === 'cabinet') return cabinetView(partner);
+  if (payload === 'terms') return { text: termsText(), buttons: [[HOME]] };
+  if (payload === 'howto') return { text: howtoText(), buttons: [[btn('➕ Новая ссылка', 'link_new'), HOME]] };
+  if (payload === 'links') return linksView(partner.id);
+  if (payload.startsWith('lnk:')) return linkView(partner.id, payload.slice(4)) ?? linksView(partner.id);
+  if (payload === 'payouts') return payoutsView(partner.id);
   if (payload === 'link_new') {
-    if (listLinks(partner.id).length >= MAX_LINKS) return void (await client.send(id, `Можно создать не больше ${MAX_LINKS} ссылок.`));
+    if (listLinks(partner.id).length >= MAX_LINKS) return { text: `Можно создать не больше ${MAX_LINKS} ссылок.`, buttons: [[HOME]] };
     states.set(id, { kind: 'link' });
-    return void (await client.send(id, 'Как назвать ссылку? Например, название канала или поста (до 40 символов).'));
+    return { text: 'Как назвать ссылку? Например, название канала или поста (до 40 символов).\n\nПросто напишите название сообщением.', buttons: [[CANCEL]] };
   }
-  if (payload === 'payout') {
-    if (pendingPayouts().some((p) => p.partnerId === partner.id)) return void (await client.send(id, 'У вас уже есть заявка в обработке.'));
-    const amount = payoutAmountKop(partner.id);
-    if (amount < env.PARTNER_MIN_PAYOUT * 100) {
-      return void (await client.send(id, `Доступно к выводу ${money(amount)}. Вывод от ${money(env.PARTNER_MIN_PAYOUT * 100)}.`));
-    }
-    states.set(id, { kind: 'payout' });
-    return void (await client.send(id, `К выводу ${money(amount)}. Пришлите одной строкой телефон и банк для перевода по СБП, например: +7 900 000-00-00, Т-Банк.`));
+  if (payload === 'payout') return payoutView(partner);
+  if (payload === 'po_same') {
+    const last = lastDetails(partner.id);
+    states.delete(id);
+    return last ? submitPayout(client, partner, last) : payoutView(partner);
   }
+  return null;
 };
 
-const senderName = (u?: { first_name?: string; last_name?: string; name?: string }) =>
-  [u?.first_name, u?.last_name].filter(Boolean).join(' ') || u?.name || '';
+const senderName = (u?: { first_name?: string; last_name?: string; name?: string }) => [u?.first_name, u?.last_name].filter(Boolean).join(' ') || u?.name || '';
+
+const send = (client: MaxClient, userId: number, view: View | null) => (view ? client.send(userId, view.text, view.buttons) : Promise.resolve(null));
+
+const startView = (maxUserId: number, payload: string, name: string): View => {
+  const partner = partnerByMax(maxUserId);
+  if (partner) return partner.active ? cabinetView(partner) : { text: SUSPENDED, buttons: [] };
+  if (payload.startsWith(INVITE_PREFIX)) return startInvite(maxUserId, name, payload.slice(INVITE_PREFIX.length));
+  if (isAdmin(maxUserId)) return adminMenuView();
+  return { text: NOT_INVITED, buttons: [] };
+};
 
 const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
   if (update.update_type === 'bot_started' && update.user?.user_id) {
-    const maxUserId = update.user.user_id;
-    const payload = update.payload ?? '';
-    const partner = partnerByMax(maxUserId);
-    if (partner) {
-      if (partner.active) await sendCabinet(client, partner);
-      else await client.send(maxUserId, 'Доступ к партнёрской программе приостановлен. Свяжитесь с администратором.');
-      return;
-    }
-    if (payload.startsWith(INVITE_PREFIX)) return startInvite(client, maxUserId, senderName(update.user), payload.slice(INVITE_PREFIX.length));
-    if (isAdmin(maxUserId)) return void (await handleAdminCommand(client, maxUserId, '/admin', ''));
-    await client.send(maxUserId, 'Партнёрская программа Фреи работает по приглашению. Если вы его получили, откройте бота по ссылке из приглашения.');
+    states.delete(update.user.user_id);
+    await send(client, update.user.user_id, startView(update.user.user_id, update.payload ?? '', senderName(update.user)));
     return;
   }
   if (update.update_type === 'message_created') {
@@ -401,30 +478,40 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
       const [raw, ...rest] = text.split(/\s+/);
       const command = raw.toLowerCase();
       states.delete(maxUserId);
-      if (isAdmin(maxUserId) && (await handleAdminCommand(client, maxUserId, command, rest.join(' ')))) return;
       if (command === '/id') return void (await client.send(maxUserId, `Ваш ID: <code>${maxUserId}</code>`));
-      if (command === '/start' && rest[0]?.startsWith(INVITE_PREFIX) && !partnerByMax(maxUserId)) {
-        return startInvite(client, maxUserId, senderName(update.message?.sender), rest[0].slice(INVITE_PREFIX.length));
+      if (isAdmin(maxUserId)) {
+        const view = adminCommand(maxUserId, command, rest.join(' '));
+        if (view && (command !== '/help' || !partnerByMax(maxUserId))) return void (await send(client, maxUserId, view));
       }
+      await send(client, maxUserId, startView(maxUserId, command === '/start' ? rest[0] ?? '' : '', senderName(update.message?.sender)));
+      return;
     }
-    const partner = partnerByMax(maxUserId);
-    if (text.startsWith('/') && !states.has(maxUserId)) {
-      if (partner?.active) return sendCabinet(client, partner);
-      if (isAdmin(maxUserId)) return;
-    }
-    await handleText(client, maxUserId, text, partner);
+    await send(client, maxUserId, await textReply(client, maxUserId, text));
     return;
   }
   if (update.update_type === 'message_callback') {
     const callback = update.callback;
     const maxUserId = callback?.sender?.user_id;
     if (!callback?.callback_id || !maxUserId) return;
-    await client.answerCallback(callback.callback_id);
     const payload = callback.payload ?? '';
-    if (isAdmin(maxUserId) && (await handleAdminCallback(client, maxUserId, payload))) return;
-    const partner = partnerByMax(maxUserId);
-    if (!partner?.active) return;
-    await handlePartnerCallback(client, partner, payload);
+    let view: View | true | null = null;
+    if (isAdmin(maxUserId)) view = await adminCallback(client, maxUserId, payload);
+    if (view === null) {
+      const partner = partnerByMax(maxUserId);
+      if (partner?.active) view = await partnerCallback(client, partner, payload);
+      else if (partner) view = { text: SUSPENDED, buttons: [] };
+    }
+    if (view === null || view === true) {
+      await client.answerCallback(callback.callback_id);
+      return;
+    }
+    try {
+      await client.editByCallback(callback.callback_id, view.text, view.buttons);
+    } catch (error) {
+      console.error('Партнёрский бот: не удалось обновить сообщение, отправляю новое:', error instanceof Error ? error.message : error);
+      await client.answerCallback(callback.callback_id);
+      await client.send(maxUserId, view.text, view.buttons);
+    }
   }
 };
 
