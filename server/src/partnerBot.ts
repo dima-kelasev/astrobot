@@ -95,7 +95,8 @@ const cabinetView = (partner: RefPartner): View => ({
     [btn(`🔗 Мои ссылки · ${listLinks(partner.id).length}`, 'links'), btn('➕ Новая ссылка', 'link_new')],
     [btn('💸 Вывести', 'payout'), btn('🧾 Выплаты', 'payouts')],
     [btn('❓ Как это работает', 'howto'), btn('📄 Условия', 'terms')],
-    [btn('🔄 Обновить', 'cabinet')]
+    [btn('🔄 Обновить', 'cabinet')],
+    ...(isAdmin(partner.maxUserId) ? [[btn('🛠 Админка', 'adm_menu')]] : [])
   ]
 });
 
@@ -233,7 +234,8 @@ const adminMenuView = (): View => {
     text: ['<b>Партнёрская программа · админ</b>', '', `Партнёров: ${listRefPartners().length}`, `Заявок на выплату: ${pending}`].join('\n'),
     buttons: [
       [btn('➕ Пригласить партнёра', 'adm_inv')],
-      [btn('👥 Партнёры', 'adm_list'), btn(`💸 Заявки · ${pending}`, 'adm_po')]
+      [btn('👥 Партнёры', 'adm_list'), btn(`💸 Заявки · ${pending}`, 'adm_po')],
+      [btn('👤 Кабинет партнёра', 'adm_me')]
     ]
   };
 };
@@ -303,6 +305,18 @@ const adminPayoutsView = (): View | null => {
 /** Обрабатывает кнопку админа. Возвращает экран, true (сообщения уже отправлены) или null, если кнопка не админская. */
 const adminCallback = async (client: MaxClient, adminId: number, payload: string): Promise<View | true | null> => {
   if (payload === 'adm_menu') return adminMenuView();
+  if (payload === 'adm_me') {
+    const me = partnerByMax(adminId);
+    if (me) return cabinetView(me);
+    return {
+      text: 'Вы пока не партнёр, поэтому кабинета нет. Можно зарегистрироваться самому, как обычный партнёр: увидите всё то же, что и они. Ваши собственные переходы по своим ссылкам не засчитываются.',
+      buttons: [[btn('Стать партнёром', 'adm_join')], [ADMIN_HOME]]
+    };
+  }
+  if (payload === 'adm_join') {
+    if (partnerByMax(adminId)) return adminCallback(client, adminId, 'adm_me');
+    return startInvite(adminId, 'Админ', createInvite('сам админ'));
+  }
   if (payload === 'adm_list') return partnersView();
   if (payload === 'adm_inv') {
     states.set(adminId, { kind: 'invite' });
