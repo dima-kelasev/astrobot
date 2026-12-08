@@ -505,7 +505,7 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
   }
   if (update.update_type === 'message_callback') {
     const callback = update.callback;
-    const maxUserId = callback?.sender?.user_id;
+    const maxUserId = callback?.user?.user_id ?? callback?.sender?.user_id;
     if (!callback?.callback_id || !maxUserId) return;
     const payload = callback.payload ?? '';
     let view: View | true | null = null;

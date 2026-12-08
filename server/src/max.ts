@@ -37,6 +37,8 @@ export type MaxUpdate = {
   callback?: {
     callback_id?: string;
     payload?: string;
+    /** Кто нажал кнопку (по документации MAX). */
+    user?: { user_id?: number; first_name?: string; last_name?: string; username?: string; name?: string };
     sender?: { user_id?: number; first_name?: string; username?: string };
     message?: { recipient?: { chat_id?: number } };
   };
@@ -211,9 +213,10 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
   }
   if (update.update_type === 'message_callback') {
     const callback = update.callback;
-    const maxUserId = callback?.sender?.user_id;
+    const presser = callback?.user ?? callback?.sender;
+    const maxUserId = presser?.user_id;
     if (!callback?.callback_id || !maxUserId) return;
-    const user = resolveExternalUser('max', String(maxUserId), callback.sender?.first_name ?? '', callback.sender?.username ?? null);
+    const user = resolveExternalUser('max', String(maxUserId), presser?.first_name ?? '', presser?.username ?? null);
     if (callback.payload === 'delete_confirm') {
       deleteUserData(user.id);
       await client.answerCallback(callback.callback_id);
