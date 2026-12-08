@@ -1,5 +1,5 @@
 import { escapeHtml } from './botcore.js';
-import { env, maxAdminIds, maxBotName, tgBotName } from './env.js';
+import { env, maxAdminIds, maxBotName, partnerManagerIds, tgBotName } from './env.js';
 import { MaxClient, runMaxPolling, type MaxButton, type MaxUpdate } from './max.js';
 import {
   INVITE_PREFIX,
@@ -31,6 +31,9 @@ import {
 // Всё управление кнопками: нажатие меняет текущее сообщение, новые сообщения приходят только на ввод текста.
 
 const isAdmin = (maxUserId: number) => maxAdminIds.includes(maxUserId);
+
+/** Админ или менеджер: видит меню управления. Выплаты и отключение партнёров — только админ. */
+const isStaff = (maxUserId: number) => isAdmin(maxUserId) || partnerManagerIds.includes(maxUserId);
 
 const money = (kop: number) => `${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(kop / 100)} ₽`;
 
@@ -96,7 +99,7 @@ const cabinetView = (partner: RefPartner): View => ({
     [btn('💸 Вывести', 'payout'), btn('🧾 Выплаты', 'payouts')],
     [btn('❓ Как это работает', 'howto'), btn('📄 Условия', 'terms')],
     [btn('🔄 Обновить', 'cabinet')],
-    ...(isAdmin(partner.maxUserId) ? [[btn('🛠 Админка', 'adm_menu')]] : [])
+    ...(isStaff(partner.maxUserId) ? [[btn('🛠 Админка', 'adm_menu')]] : [])
   ]
 });
 
@@ -228,13 +231,18 @@ const submitPayout = async (client: MaxClient, partner: RefPartner, details: str
 
 // ——— Экраны админа ———
 
-const adminMenuView = (): View => {
+const adminMenuView = (full: boolean): View => {
   const pending = pendingPayouts().length;
   return {
-    text: ['<b>Партнёрская программа · админ</b>', '', `Партнёров: ${listRefPartners().length}`, `Заявок на выплату: ${pending}`].join('\n'),
+    text: [
+      `<b>Партнёрская программа · ${full ? 'админ' : 'менеджер'}</b>`,
+      '',
+      `Партнёров: ${listRefPartners().length}`,
+      ...(full ? [`Заявок на выплату: ${pending}`] : [])
+    ].join('\n'),
     buttons: [
       [btn('➕ Пригласить партнёра', 'adm_inv')],
-      [btn('👥 Партнёры', 'adm_list'), btn(`💸 Заявки · ${pending}`, 'adm_po')],
+      full ? [btn('👥 Партнёры', 'adm_list'), btn(`💸 Заявки · ${pending}`, 'adm_po')] : [btn('👥 Партнёры', 'adm_list')],
       [btn('👤 Кабинет партнёра', 'adm_me')]
     ]
   };
@@ -271,7 +279,7 @@ const partnersView = (): View => {
   };
 };
 
-const adminPartnerView = (partner: RefPartner): View => {
+const adminPartnerView = (partner: RefPartner, full: boolean): View => {
   const { links } = partnerStats(partner.id);
   const linkRows = links.map(
     (item) =>
@@ -280,7 +288,7 @@ const adminPartnerView = (partner: RefPartner): View => {
   return {
     text: [
       `<b>${escapeHtml(partner.name)}</b> · ID ${partner.id}${partner.active ? '' : ' · <b>отключён</b>'}`,
-      `MAX ID: ${partner.maxUserId} · ИНН ${partner.inn} · с ${date(partner.createdAt)}`,
+      full ? `MAX ID: ${partner.maxUserId} · ИНН ${partner.inn} · с ${date(partner.createdAt)}` : `С ${date(partner.createdAt)}`,
       '',
       ...statsLines(partner.id),
       '',
@@ -290,7 +298,7 @@ const adminPartnerView = (partner: RefPartner): View => {
       payoutsText(partner.id)
     ].join('\n'),
     buttons: [
-      [btn(partner.active ? '⛔ Отключить' : '✅ Включить', `${partner.active ? 'adm_off' : 'adm_on'}:${partner.id}`)],
+      ...(full ? [[btn(partner.active ? '⛔ Отключить' : '✅ Включить', `${partner.active ? 'adm_off' : 'adm_on'}:${partner.id}`)]] : []),
       [btn('« Партнёры', 'adm_list'), ADMIN_HOME]
     ]
   };
@@ -303,8 +311,12 @@ const adminPayoutsView = (): View | null => {
 };
 
 /** Обрабатывает кнопку админа. Возвращает экран, true (сообщения уже отправлены) или null, если кнопка не админская. */
+const ADMIN_ONLY = /^(adm_po$|adm_off:|adm_on:|po_paid:|po_rej:)/;
+
 const adminCallback = async (client: MaxClient, adminId: number, payload: string): Promise<View | true | null> => {
-  if (payload === 'adm_menu') return adminMenuView();
+  const full = isAdmin(adminId);
+  if (!full && ADMIN_ONLY.test(payload)) return { text: 'Это действие доступно только администратору.', buttons: [[ADMIN_HOME]] };
+  if (payload === 'adm_menu') return adminMenuView(full);
   if (payload === 'adm_me') {
     const me = partnerByMax(adminId);
     if (me) return cabinetView(me);
@@ -337,13 +349,13 @@ const adminCallback = async (client: MaxClient, adminId: number, payload: string
   if (!Number.isInteger(id)) return null;
   if (action === 'adm_p') {
     const partner = partnerById(id);
-    return partner ? adminPartnerView(partner) : partnersView();
+    return partner ? adminPartnerView(partner, full) : partnersView();
   }
   if (action === 'adm_off' || action === 'adm_on') {
     const partner = partnerById(id);
     if (!partner) return partnersView();
     setPartnerActive(id, action === 'adm_on');
-    return adminPartnerView({ ...partner, active: action === 'adm_on' });
+    return adminPartnerView({ ...partner, active: action === 'adm_on' }, full);
   }
   if (action === 'po_paid' || action === 'po_rej') {
     const done = settlePayout(id, action === 'po_paid' ? 'paid' : 'rejected');
@@ -373,8 +385,7 @@ const adminCommand = (adminId: number, command: string, args: string): View | nu
     return inviteView(args);
   }
   if (command === '/partners') return partnersView();
-  if (command === '/payouts') return adminMenuView();
-  if (command === '/admin' || command === '/menu' || command === '/help') return adminMenuView();
+  if (command === '/payouts' || command === '/admin' || command === '/menu' || command === '/help') return adminMenuView(isAdmin(adminId));
   return null;
 };
 
@@ -395,7 +406,7 @@ const startInvite = (maxUserId: number, name: string, code: string): View => {
 /** Ответ на текстовое сообщение (не команду). */
 const textReply = async (client: MaxClient, maxUserId: number, text: string): Promise<View | null> => {
   const state = states.get(maxUserId);
-  if (state?.kind === 'invite' && isAdmin(maxUserId)) {
+  if (state?.kind === 'invite' && isStaff(maxUserId)) {
     states.delete(maxUserId);
     return inviteView(text.trim().slice(0, 80));
   }
@@ -410,11 +421,14 @@ const textReply = async (client: MaxClient, maxUserId: number, text: string): Pr
       return { text: 'Приглашение уже использовано. Попросите у администратора новое.', buttons: [] };
     }
     await notifyAdmins(client, `Новый партнёр: <b>${escapeHtml(result.partner.name)}</b> (ID ${result.partner.id}), ИНН ${inn}.`, [[btn('Открыть', `adm_p:${result.partner.id}`)]]);
+    for (const id of partnerManagerIds.filter((m) => !isAdmin(m))) {
+      await client.send(id, `Новый партнёр: <b>${escapeHtml(result.partner.name)}</b> (ID ${result.partner.id}).`, [[btn('Открыть', `adm_p:${result.partner.id}`)]]).catch(() => {});
+    }
     const cabinet = cabinetView(result.partner);
     return { text: `🎉 Готово, вы партнёр Фреи! Создайте ссылку кнопкой «➕ Новая ссылка» и делитесь ей. Подробности — «❓ Как это работает».\n\n${cabinet.text}`, buttons: cabinet.buttons };
   }
   const partner = partnerByMax(maxUserId);
-  if (!partner) return isAdmin(maxUserId) ? adminMenuView() : { text: NOT_INVITED, buttons: [] };
+  if (!partner) return isStaff(maxUserId) ? adminMenuView(isAdmin(maxUserId)) : { text: NOT_INVITED, buttons: [] };
   if (!partner.active) return { text: SUSPENDED, buttons: [] };
   if (state?.kind === 'link') {
     const title = text.trim().slice(0, 40);
@@ -474,7 +488,7 @@ const startView = (maxUserId: number, payload: string, name: string): View => {
   const partner = partnerByMax(maxUserId);
   if (partner) return partner.active ? cabinetView(partner) : { text: SUSPENDED, buttons: [] };
   if (payload.startsWith(INVITE_PREFIX)) return startInvite(maxUserId, name, payload.slice(INVITE_PREFIX.length));
-  if (isAdmin(maxUserId)) return adminMenuView();
+  if (isStaff(maxUserId)) return adminMenuView(isAdmin(maxUserId));
   return { text: NOT_INVITED, buttons: [] };
 };
 
@@ -493,7 +507,7 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
       const command = raw.toLowerCase();
       states.delete(maxUserId);
       if (command === '/id') return void (await client.send(maxUserId, `Ваш ID: <code>${maxUserId}</code>`));
-      if (isAdmin(maxUserId)) {
+      if (isStaff(maxUserId)) {
         const view = adminCommand(maxUserId, command, rest.join(' '));
         if (view && (command !== '/help' || !partnerByMax(maxUserId))) return void (await send(client, maxUserId, view));
       }
@@ -509,7 +523,7 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
     if (!callback?.callback_id || !maxUserId) return;
     const payload = callback.payload ?? '';
     let view: View | true | null = null;
-    if (isAdmin(maxUserId)) view = await adminCallback(client, maxUserId, payload);
+    if (isStaff(maxUserId)) view = await adminCallback(client, maxUserId, payload);
     if (view === null) {
       const partner = partnerByMax(maxUserId);
       if (partner?.active) view = await partnerCallback(client, partner, payload);
