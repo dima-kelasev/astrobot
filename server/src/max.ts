@@ -11,6 +11,7 @@ import {
 } from './botcore.js';
 import { deleteUserData, internalIdOf, resolveExternalUser } from './db.js';
 import { env, maxAdminIds, privacyUrl } from './env.js';
+import { trackStart } from './referral.js';
 
 const isMaxAdmin = (maxUserId: number) => maxAdminIds.includes(maxUserId);
 
@@ -22,7 +23,7 @@ export type MaxButton =
   | { type: 'link'; text: string; url: string }
   | { type: 'open_app'; text: string; web_app?: string; payload?: string };
 
-type MaxUpdate = {
+export type MaxUpdate = {
   update_type?: string;
   chat_id?: number;
   payload?: string;
@@ -47,6 +48,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export class MaxClient {
   private readonly base = env.MAX_API.replace(/\/+$/, '');
 
+  constructor(private readonly token: string = env.MAX_BOT_TOKEN) {}
+
   async call<T = unknown>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, query: Record<string, string | number | undefined> = {}, body?: unknown): Promise<T> {
     const url = new URL(`${this.base}${path}`);
     for (const [key, value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(key, String(value));
@@ -54,7 +57,7 @@ export class MaxClient {
     try {
       response = await fetch(url, {
         method,
-        headers: { Authorization: env.MAX_BOT_TOKEN, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Authorization: this.token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(method === 'GET' ? (POLL_TIMEOUT + 15) * 1000 : 20000)
       });
@@ -185,6 +188,7 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
     const maxUserId = update.user.user_id;
     const known = internalIdOf('max', String(maxUserId)) !== null;
     const user = resolveExternalUser('max', String(maxUserId), update.user.first_name ?? update.user.name ?? '', update.user.username ?? null);
+    trackStart(update.payload ?? '', user.id, !known, maxUserId);
     const reply = startReply(user.id, update.payload ?? '', known);
     await client.send(maxUserId, reply.text, openButtons(reply.screen));
     return;
@@ -214,7 +218,10 @@ const handleUpdate = async (client: MaxClient, update: MaxUpdate) => {
   }
 };
 
-export const runMaxBot = (client: MaxClient) => {
+export const runMaxBot = (client: MaxClient) => runMaxPolling(client, 'MAX-бот', 'MAX_BOT_TOKEN', handleUpdate);
+
+/** Long polling бота MAX: label для журнала, tokenName для подсказки при ошибке токена. */
+export const runMaxPolling = (client: MaxClient, label: string, tokenName: string, handle: (client: MaxClient, update: MaxUpdate) => Promise<void>) => {
   let stopped = false;
 
   const poll = async (marker: number | null): Promise<number | null> => {
@@ -222,9 +229,9 @@ export const runMaxBot = (client: MaxClient) => {
     const updates = batch.updates ?? [];
     for (const update of updates) {
       try {
-        await handleUpdate(client, update);
+        await handle(client, update);
       } catch (error) {
-        console.error('max: ошибка обработки события:', reasonOf(error));
+        console.error(`${label}: ошибка обработки события:`, reasonOf(error));
       }
     }
     return batch.marker ?? marker;
@@ -238,7 +245,7 @@ export const runMaxBot = (client: MaxClient) => {
         marker = await poll(marker);
       } catch (error) {
         if (stopped) return;
-        console.error(`max: ошибка опроса: ${reasonOf(error)}. Повтор через ${RETRY_MS / 1000} с.`);
+        console.error(`${label}: ошибка опроса: ${reasonOf(error)}. Повтор через ${RETRY_MS / 1000} с.`);
         await sleep(RETRY_MS);
       }
     }
@@ -247,9 +254,9 @@ export const runMaxBot = (client: MaxClient) => {
   void (async () => {
     try {
       const me = await client.me();
-      console.log(`MAX-бот запущен: ${me.name ?? ''} @${me.username ?? '?'}.`);
+      console.log(`${label} запущен: ${me.name ?? ''} @${me.username ?? '?'}.`);
     } catch (error) {
-      console.error(`max: не удалось проверить токен (${reasonOf(error)}). Проверьте MAX_BOT_TOKEN и сертификат Минцифры.`);
+      console.error(`${label}: не удалось проверить токен (${reasonOf(error)}). Проверьте ${tokenName} и сертификат Минцифры.`);
       return;
     }
     void loop();

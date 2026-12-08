@@ -187,7 +187,18 @@ addColumns('users', [
   ['ref_promo', 'TEXT'],
   ['platform', "TEXT NOT NULL DEFAULT 'tg'"]
 ]);
-addColumns('payments', [['promo', 'TEXT']]);
+addColumns('payments', [
+  ['promo', 'TEXT'],
+  // Сумма после комиссии ЮKassa в копейках (income_amount), от неё считается доля партнёров.
+  ['income_kop', 'INTEGER']
+]);
+
+export const setPaymentIncome = (id: string, incomeKop: number) => {
+  db.prepare('UPDATE payments SET income_kop = ? WHERE id = ? AND income_kop IS NULL').run(incomeKop, id);
+};
+
+// Для модуля партнёрской программы, который держит свои таблицы отдельно.
+export const sharedDb = () => db;
 addColumns('spreads', [
   ['theme', "TEXT NOT NULL DEFAULT 'general'"],
   ['size', 'INTEGER NOT NULL DEFAULT 9']

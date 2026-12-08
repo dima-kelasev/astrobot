@@ -22,6 +22,7 @@ import {
 } from './botcore.js';
 import { allUsers, addBroadcastMessage, buyerOf, createBroadcastPost, deleteBroadcastPost, deleteUserData, disableNotifications, getPayment, getPromo, getUser, lastBroadcastPost, upsertUser, type Slot, type User } from './db.js';
 import { adminIds, env, privacyUrl } from './env.js';
+import { trackStart } from './referral.js';
 import { deleteSent, sendToUser } from './sendout.js';
 
 export type SendResult = 'sent' | 'blocked' | 'failed';
@@ -113,6 +114,7 @@ export const createBot = () => {
   bot.start(async (ctx) => {
     const known = getUser(ctx.from.id) !== null;
     const user = upsertUser(ctx.from.id, ctx.from.first_name, ctx.from.username ?? null);
+    trackStart(ctx.payload, user.id, !known);
     const reply = startReply(user.id, ctx.payload, known);
     if (reply.screen || hasWebApp) {
       const screen = reply.screen;

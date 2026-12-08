@@ -38,6 +38,7 @@ import {
   setEmail,
   setMakAnswers,
   setNotifications,
+  setPaymentIncome,
   setPicks,
   subscriptionUntil,
   totalUsage,
@@ -441,6 +442,8 @@ const settlePayment = async (id: string) => {
     const key = productOf(local.product);
     if (!key) return local;
     const product = PRODUCTS[key];
+    const income = Number(remote.income_amount?.value);
+    if (Number.isFinite(income) && income > 0) setPaymentIncome(id, Math.round(income * 100));
     const applied = completePayment(id, { kind: product.kind, ref: local.ref, days: product.days });
     if (applied) {
       paidListener({

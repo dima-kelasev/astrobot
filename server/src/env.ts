@@ -51,6 +51,11 @@ const schema = z.object({
   MAX_BOT_USERNAME: z.string().default(''),
   MAX_API: z.string().default('https://platform-api2.max.ru'),
   MAX_ADMIN_IDS: z.string().default(''),
+  PARTNER_BOT_TOKEN: z.string().default(''),
+  PARTNER_BOT_USERNAME: z.string().default(''),
+  PARTNER_SHARE: z.coerce.number().int().min(1).max(100).default(50),
+  PARTNER_HOLD_DAYS: z.coerce.number().min(0).default(2),
+  PARTNER_MIN_PAYOUT: z.coerce.number().int().min(1).default(1000),
   DEV_USER_ID: z.coerce.number().int().positive().optional()
 });
 

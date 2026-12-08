@@ -6,6 +6,7 @@ import { adminIds, env, fastModel, llmReady, maxAdminIds, yookassaReady } from '
 import { createApp, onPaid, startPaymentSweeper } from './http.js';
 import { MaxClient, runMaxBot } from './max.js';
 import { startNotifier, startPersonal } from './notifier.js';
+import { runPartnerBot } from './partnerBot.js';
 import { openButtons, registerMax, registerTelegram, screenButton, sendToUser, slotButtons } from './sendout.js';
 
 const paymentsOn = env.PAYMENTS_ENABLED && yookassaReady;
@@ -27,6 +28,7 @@ const stopSweeper = startPaymentSweeper();
 
 let stopBot = () => {};
 let stopMax = () => {};
+let stopPartner = () => {};
 let stopNotifier = () => {};
 let stopBackup = () => {};
 
@@ -46,6 +48,8 @@ if (env.MAX_BOT_TOKEN) {
 } else {
   console.log('MAX_BOT_TOKEN не задан: MAX-бот выключен.');
 }
+
+if (env.PARTNER_BOT_TOKEN) stopPartner = runPartnerBot();
 
 if (tgBot || env.MAX_BOT_TOKEN) {
   stopNotifier = startNotifier((user, slot, text) => sendToUser(user, text, slotButtons(slot)));
@@ -75,6 +79,7 @@ const shutdown = async () => {
   stopBackup();
   stopBot();
   stopMax();
+  stopPartner();
   await app.close();
   closeDb();
   process.exit(0);
